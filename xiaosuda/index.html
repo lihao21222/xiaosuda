@@ -1,0 +1,1737 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>校园末端配送智能服务平台</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 配置主题色：浅天蓝主色 + 暖橙辅助色 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: { DEFAULT: '#7dd3fc', dark: '#38bdf8', light: '#e0f2fe' }, // 浅天蓝
+                        secondary: { DEFAULT: '#fb923c', dark: '#f97316', light: '#ffedd5' }, // 暖橙
+                        surface: '#f8fafc', // 浅灰背景
+                        text: { main: '#1e293b', sub: '#64748b', light: '#94a3b8' }
+                    },
+                    fontFamily: {
+                        sans: ['system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif']
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* ========== 全局基础样式 ========== */
+        * { -webkit-tap-highlight-color: transparent; }
+        body { font-family: 'system-ui', sans-serif; background-color: #f1f5f9; overscroll-behavior-y: none; }
+        /* 隐藏滚动条但保留滚动功能 */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        /* 移动端安全区域适配 */
+        .pb-safe { padding-bottom: env(safe-area-inset-bottom, 20px); }
+        
+        /* 页面切换动画 */
+        .fade-in { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        
+        /* 管理端侧边栏 */
+        .sidebar-item { transition: all 0.2s; }
+        .sidebar-item:hover, .sidebar-item.active { background: rgba(125, 211, 252, 0.15); color: #0284c7; border-right: 3px solid #38bdf8; }
+        
+        /* 图表占位 */
+        .chart-bar { transition: height 0.5s ease; }
+        
+        /* 状态标签 */
+        .status-badge { @apply px-2 py-0.5 rounded-full text-xs font-medium; }
+    </style>
+</head>
+<body class="text-text-main antialiased">
+
+    <!-- 应用根容器 -->
+    <div id="app" class="min-h-screen bg-surface"></div>
+
+<script>
+/**
+ * ============================================================================
+ * 校园末端配送智能服务平台 - 前端完整实现
+ * 技术栈: HTML5 + Tailwind CSS + Vanilla JavaScript
+ * 数据存储: localStorage (无后端依赖)
+ * ============================================================================
+ */
+
+// ==================== 第一部分：配置与常量 ====================
+const CONFIG = {
+    APP_NAME: '校园智送',
+    ROLES: { USER: 'user', DELIVERY: 'delivery', ADMIN: 'admin' },
+    ORDER_STATUS: {
+        PENDING: { code: 'pending', label: '待接单', color: 'bg-orange-100 text-orange-600' },
+        ACCEPTED: { code: 'accepted', label: '已接单', color: 'bg-blue-100 text-blue-600' },
+        PICKED: { code: 'picked', label: '已取货', color: 'bg-indigo-100 text-indigo-600' },
+        DELIVERING: { code: 'delivering', label: '配送中', color: 'bg-sky-100 text-sky-600' },
+        COMPLETED: { code: 'completed', label: '已完成', color: 'bg-green-100 text-green-600' },
+        CANCELLED: { code: 'cancelled', label: '已取消', color: 'bg-gray-100 text-gray-500' }
+    },
+    SERVICE_TYPES: [
+        { id: 'express', name: '代取快递', icon: '📦', desc: '快递点代取，送到宿舍' },
+        { id: 'purchase', name: '代买代购', icon: '🛒', desc: '食堂/超市代买' },
+        { id: 'document', name: '文件配送', icon: '📄', desc: '紧急文件加急送' },
+        { id: 'errand', name: '预约跑腿', icon: '🏃', desc: '自定义跑腿需求' }
+    ],
+    // 配送价格规则 (元)
+    PRICING: { base: 2.0, perKm: 1.5, expressExtra: 1.0, fragileExtra: 2.0, urgentExtra: 3.0 },
+    STORAGE_KEY: 'campus_delivery_v1'
+};
+
+// ==================== 第二部分：数据层 (Data Layer) ====================
+const DataStore = {
+    // 初始化默认数据（首次访问时）
+    init() {
+        if (localStorage.getItem(CONFIG.STORAGE_KEY)) return;
+        const initialData = {
+            // 用户表
+            users: [
+                { id: 'u1', phone: '13800138000', name: '张同学', role: CONFIG.ROLES.USER, avatar: '', studentId: '20231001', status: 'normal', balance: 50.00, createdAt: '2026-05-01' },
+                { id: 'u2', phone: '13900139000', name: '李同学', role: CONFIG.ROLES.USER, avatar: '', studentId: '20231002', status: 'normal', balance: 30.00, createdAt: '2026-05-10' },
+                { id: 'u3', phone: '13700137000', name: '王骑手', role: CONFIG.ROLES.DELIVERY, avatar: '', studentId: '20222001', status: 'normal', balance: 120.00, rating: 4.8, totalOrders: 45, todayOrders: 3, createdAt: '2026-04-15' },
+                { id: 'u4', phone: '13600136000', name: '赵骑手', role: CONFIG.ROLES.DELIVERY, avatar: '', studentId: '20222002', status: 'normal', balance: 85.00, rating: 4.9, totalOrders: 32, todayOrders: 1, createdAt: '2026-04-20' },
+                { id: 'u5', phone: 'admin', name: '平台管理员', role: CONFIG.ROLES.ADMIN, avatar: '', status: 'normal', createdAt: '2026-01-01' }
+            ],
+            // 地址簿
+            addresses: [
+                { id: 'a1', userId: 'u1', tag: '宿舍', detail: '东区3号楼 502室', contact: '张同学', phone: '13800138000', isDefault: true },
+                { id: 'a2', userId: 'u1', tag: '教学楼', detail: '第二教学楼 301教室', contact: '张同学', phone: '13800138000', isDefault: false },
+                { id: 'a3', userId: 'u2', tag: '宿舍', detail: '西区5号楼 1108室', contact: '李同学', phone: '13900139000', isDefault: true }
+            ],
+            // 订单表
+            orders: [
+                { id: 'O20260606001', userId: 'u1', type: 'express', status: 'completed', 
+                  from: '菜鸟驿站（东校区）', to: '东区3号楼 502室', 
+                  itemInfo: { name: '日用品包裹', size: '中', code: '3-2-1109', type: '普通' },
+                  deliveryOption: { method: '送货上门', silent: false, urgent: false, appointmentDate: '' },
+                  price: 3.5, deliveryManId: 'u3', rating: 5, comment: '速度很快，好评！',
+                  timeline: [
+                      { time: '2026-06-06 09:00', event: '用户下单' },
+                      { time: '2026-06-06 09:05', event: '骑手接单' },
+                      { time: '2026-06-06 09:20', event: '已取货' },
+                      { time: '2026-06-06 09:35', event: '配送完成' }
+                  ], createdAt: '2026-06-06 09:00' },
+                { id: 'O20260606002', userId: 'u2', type: 'purchase', status: 'delivering',
+                  from: '第一食堂', to: '西区5号楼 1108室',
+                  itemInfo: { name: '午餐代购', list: '黄焖鸡米饭不要辣', budget: 20, type: '普通' },
+                  deliveryOption: { method: '送货上门', silent: true, urgent: false, appointmentDate: '' },
+                  price: 5.0, deliveryManId: 'u4', rating: 0, comment: '',
+                  timeline: [
+                      { time: '2026-06-06 11:30', event: '用户下单' },
+                      { time: '2026-06-06 11:35', event: '骑手接单' },
+                      { time: '2026-06-06 11:45', event: '已取货' }
+                  ], createdAt: '2026-06-06 11:30' },
+                { id: 'O20260606003', userId: 'u1', type: 'express', status: 'pending',
+                  from: '京东快递点', to: '东区3号楼 502室',
+                  itemInfo: { name: '书籍包裹', size: '小', code: 'JD8829', type: '普通' },
+                  deliveryOption: { method: '送货上门', silent: false, urgent: true, appointmentDate: '' },
+                  price: 6.5, deliveryManId: '', rating: 0, comment: '',
+                  timeline: [{ time: '2026-06-06 14:00', event: '用户下单' }],
+                  createdAt: '2026-06-06 14:00' }
+            ],
+            // 消息通知
+            messages: [
+                { id: 'm1', userId: 'u1', type: 'system', title: '平台公告', content: '端午节配送服务正常运营，祝大家端午安康！', isRead: false, createdAt: '2026-06-06 08:00' },
+                { id: 'm2', userId: 'u1', type: 'order', title: '订单送达提醒', content: '您的订单 O20260606001 已送达，请确认收货。', isRead: false, createdAt: '2026-06-06 09:35' },
+                { id: 'm3', userId: 'u3', type: 'order', title: '新订单提醒', content: '您有新的代取订单可接单，请及时查看。', isRead: true, createdAt: '2026-06-06 13:50' }
+            ],
+            // 优惠券
+            coupons: [
+                { id: 'c1', userId: 'u1', title: '新用户立减券', amount: 3, minSpend: 5, validDate: '2026-06-30', isUsed: false },
+                { id: 'c2', userId: 'u1', title: '拼单优惠', amount: 2, minSpend: 8, validDate: '2026-06-15', isUsed: true }
+            ],
+            // 公告
+            announcements: [
+                { id: 'an1', title: '新用户专享福利', content: '注册即送3元代金券', type: 'activity', createdAt: '2026-06-01' },
+                { id: 'an2', title: '配送服务升级', content: '新增静默配送选项', type: 'notice', createdAt: '2026-06-05' }
+            ],
+            // 系统配置
+            configs: { autoCancelTime: 15, timeoutThreshold: 30, basePrice: 2.0 }
+        };
+        this.save(initialData);
+    },
+    
+    // 获取全部数据
+    getAll() {
+        return JSON.parse(localStorage.getItem(CONFIG.STORAGE_KEY) || '{}');
+    },
+    
+    // 保存全部数据
+    save(data) {
+        localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(data));
+    },
+    
+    // 获取当前登录用户
+    getCurrentUser() {
+        const auth = JSON.parse(sessionStorage.getItem('campus_auth') || 'null');
+        if (!auth) return null;
+        const data = this.getAll();
+        return data.users.find(u => u.id === auth.userId) || null;
+    },
+    
+    // 设置登录状态
+    setAuth(userId, role) {
+        sessionStorage.setItem('campus_auth', JSON.stringify({ userId, role, loginAt: new Date().toISOString() }));
+    },
+    
+    // 退出登录
+    clearAuth() {
+        sessionStorage.removeItem('campus_auth');
+    },
+    
+    // 通用 CRUD 辅助方法
+    getList(key) { return this.getAll()[key] || []; },
+    getById(key, id) { return this.getList(key).find(item => item.id === id); },
+    getByUserId(key, userId) { return this.getList(key).filter(item => item.userId === userId); },
+    
+    addItem(key, item) {
+        const data = this.getAll();
+        if (!data[key]) data[key] = [];
+        data[key].unshift(item);
+        this.save(data);
+        return item;
+    },
+    
+    updateItem(key, id, updates) {
+        const data = this.getAll();
+        const idx = data[key].findIndex(i => i.id === id);
+        if (idx > -1) { data[key][idx] = { ...data[key][idx], ...updates }; this.save(data); }
+        return data[key][idx];
+    },
+    
+    // 生成唯一ID
+    generateId(prefix = '') {
+        return prefix + Date.now().toString(36) + Math.random().toString(36).substr(2, 4).toUpperCase();
+    }
+};
+
+// ==================== 第三部分：工具函数 ====================
+const Utils = {
+    // 格式化金额
+    formatMoney(num) { return '¥' + parseFloat(num).toFixed(2); },
+    
+    // 格式化日期
+    formatDate(str, short = false) {
+        if (!str) return '';
+        const d = new Date(str);
+        if (short) return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${d.getMinutes().toString().padStart(2,'0')}`;
+        return `${d.getFullYear()}-${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getDate().toString().padStart(2,'0')} ${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}`;
+    },
+    
+    // 计算配送费
+    calculatePrice(type, distance = 1, options = {}) {
+        let price = CONFIG.PRICING.base + (distance * CONFIG.PRICING.perKm);
+        if (type === 'express' && options.urgent) price += CONFIG.PRICING.urgentExtra;
+        if (options.fragile) price += CONFIG.PRICING.fragileExtra;
+        return Math.max(price, 2).toFixed(2);
+    },
+    
+    // 防抖
+    debounce(fn, wait = 300) {
+        let t;
+        return (...args) => { clearTimeout(t); t = setTimeout(() => fn.apply(this, args), wait); };
+    },
+    
+    // 模拟地图距离（简化）
+    getDistanceLabel(from, to) {
+        // 实际项目中应调用地图API，这里模拟
+        const distances = { '菜鸟驿站（东校区）': 0.8, '京东快递点': 1.2, '第一食堂': 0.5, '顺丰快递点': 1.5 };
+        return distances[from] || 1.0;
+    }
+};
+
+// ==================== 第四部分：全局状态与路由 ====================
+const State = {
+    user: null,
+    role: null,
+    unreadCount: 0,
+    currentPage: '',
+    prevPage: ''
+};
+
+const Router = {
+    routes: {
+        // 公共
+        'login': PageLogin,
+        'register': PageRegister,
+        // 用户端
+        'user/home': PageUserHome,
+        'user/order/create': PageUserOrderCreate,
+        'user/order/list': PageUserOrderList,
+        'user/order/:id': PageUserOrderDetail,
+        'user/message': PageUserMessage,
+        'user/profile': PageUserProfile,
+        'user/address': PageUserAddress,
+        'user/wallet': PageUserWallet,
+        'user/coupon': PageUserCoupon,
+        // 配送员端
+        'delivery/home': PageDeliveryHome,
+        'delivery/orders': PageDeliveryOrders,
+        'delivery/earnings': PageDeliveryEarnings,
+        'delivery/profile': PageDeliveryProfile,
+        // 管理端
+        'admin/dashboard': PageAdminDashboard,
+        'admin/users': PageAdminUsers,
+        'admin/deliverymen': PageAdminDeliverymen,
+        'admin/orders': PageAdminOrders,
+        'admin/config': PageAdminConfig,
+        'admin/settings': PageAdminSettings
+    },
+    
+    navigate(path, params = {}) {
+        window.location.hash = path;
+        State.prevPage = State.currentPage;
+        State.currentPage = path;
+        this.render(path, params);
+    },
+    
+    render(path, params = {}) {
+        const app = document.getElementById('app');
+        app.innerHTML = '';
+        
+        // 匹配路由（支持 :id 参数）
+        let PageComponent = null;
+        let routeParams = {};
+        
+        // 精确匹配
+        if (this.routes[path]) {
+            PageComponent = this.routes[path];
+        } else {
+            // 模糊匹配，如 user/order/O20260606001
+            for (const route in this.routes) {
+                if (route.includes(':')) {
+                    const regex = new RegExp('^' + route.replace(/:\w+/g, '(\\w+)') + '$');
+                    const match = path.match(regex);
+                    if (match) {
+                        PageComponent = this.routes[route];
+                        const keys = route.match(/:(\w+)/g).map(k => k.slice(1));
+                        keys.forEach((key, i) => routeParams[key] = match[i+1]);
+                        break;
+                    }
+                }
+            }
+        }
+        
+        // 未匹配到路由，重定向
+        if (!PageComponent) {
+            if (!State.user) { this.navigate('login'); return; }
+            if (State.role === CONFIG.ROLES.USER) { this.navigate('user/home'); return; }
+            if (State.role === CONFIG.ROLES.DELIVERY) { this.navigate('delivery/home'); return; }
+            if (State.role === CONFIG.ROLES.ADMIN) { this.navigate('admin/dashboard'); return; }
+            return;
+        }
+        
+        // 权限检查（登录页除外）
+        if (path !== 'login' && path !== 'register' && !State.user) {
+            this.navigate('login'); return;
+        }
+        
+        // 渲染页面
+        const pageEl = document.createElement('div');
+        pageEl.className = 'fade-in min-h-screen';
+        const content = PageComponent(routeParams);
+        if (typeof content === 'string') {
+            pageEl.innerHTML = content;
+        } else {
+            pageEl.appendChild(content);
+        }
+        app.appendChild(pageEl);
+        
+        // 绑定页面内事件
+        this.bindEvents(pageEl);
+    },
+    
+    bindEvents(container) {
+        // 统一事件委托处理 data-action
+        container.querySelectorAll('[data-action]').forEach(el => {
+            const action = el.dataset.action;
+            el.onclick = (e) => {
+                e.preventDefault();
+                if (action === 'navigate' && el.dataset.target) {
+                    this.navigate(el.dataset.target);
+                } else if (action === 'back') {
+                    history.back();
+                } else if (action === 'logout') {
+                    DataStore.clearAuth();
+                    State.user = null; State.role = null;
+                    this.navigate('login');
+                }
+                // 各页面特有的事件在页面组件内单独处理
+            };
+        });
+    }
+};
+
+// ==================== 第五部分：页面组件 ====================
+
+// ---------- 公共页面：登录 ----------
+function PageLogin() {
+    return `
+    <div class="min-h-screen bg-gradient-to-br from-primary-light to-white flex flex-col justify-center items-center p-6">
+        <div class="w-full max-w-sm bg-white rounded-2xl shadow-xl p-8">
+            <div class="text-center mb-8">
+                <div class="w-16 h-16 bg-primary rounded-2xl mx-auto flex items-center justify-center text-3xl mb-3 shadow-lg shadow-primary/30">🚚</div>
+                <h1 class="text-2xl font-bold text-text-main">${CONFIG.APP_NAME}</h1>
+                <p class="text-sm text-text-sub mt-1">校园末端配送智能服务</p>
+            </div>
+            
+            <form id="loginForm" class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-text-sub mb-1">手机号 / 账号</label>
+                    <input type="text" id="loginPhone" value="13800138000" placeholder="请输入手机号" 
+                        class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary-dark focus:ring-2 focus:ring-primary/20 outline-none transition">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-text-sub mb-1">密码</label>
+                    <input type="password" id="loginPwd" value="123456" placeholder="请输入密码"
+                        class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary-dark focus:ring-2 focus:ring-primary/20 outline-none transition">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-text-sub mb-1">角色</label>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button type="button" class="role-btn px-3 py-2 rounded-lg border border-gray-200 text-sm text-center hover:border-primary-dark transition" data-role="user">师生</button>
+                        <button type="button" class="role-btn px-3 py-2 rounded-lg border border-gray-200 text-sm text-center hover:border-primary-dark transition" data-role="delivery">配送员</button>
+                        <button type="button" class="role-btn px-3 py-2 rounded-lg border border-gray-200 text-sm text-center hover:border-primary-dark transition" data-role="admin">管理员</button>
+                    </div>
+                    <input type="hidden" id="loginRole" value="user">
+                </div>
+                <button type="submit" class="w-full bg-primary-dark hover:bg-sky-500 text-white font-semibold py-3 rounded-xl shadow-lg shadow-sky-200 transition transform active:scale-95">
+                    登录
+                </button>
+            </form>
+            
+            <div class="mt-6 text-center text-sm text-text-sub">
+                还没有账号？<<a href="#register" data-action="navigate" data-target="register" class="text-primary-dark font-medium">立即注册</a>
+            </div>
+            <div class="mt-4 text-xs text-text-light text-center">
+                测试账号：学生13800138000 / 骑手13700137000 / 管理员admin<br>密码均为：123456
+            </div>
+        </div>
+    </div>`;
+}
+
+// 登录页脚本（在渲染后绑定）
+document.addEventListener('submit', function(e) {
+    if (e.target.id === 'loginForm') {
+        e.preventDefault();
+        const phone = document.getElementById('loginPhone').value;
+        const role = document.getElementById('loginRole').value;
+        
+        // 查找用户
+        const users = DataStore.getList('users');
+        let user = users.find(u => u.phone === phone && u.role === role);
+        
+        // 如果没有找到且是测试账号，自动创建（演示用）
+        if (!user) {
+            if (phone === 'admin' && role === 'admin') user = users.find(u => u.role === 'admin');
+            else if (phone === '13800138000' && role === 'user') user = users.find(u => u.phone === '13800138000');
+            else if (phone === '13700137000' && role === 'delivery') user = users.find(u => u.phone === '13700137000');
+        }
+        
+        if (user) {
+            DataStore.setAuth(user.id, user.role);
+            State.user = user; State.role = user.role;
+            if (role === CONFIG.ROLES.USER) Router.navigate('user/home');
+            else if (role === CONFIG.ROLES.DELIVERY) Router.navigate('delivery/home');
+            else Router.navigate('admin/dashboard');
+        } else {
+            alert('账号或角色选择错误，请重试');
+        }
+    }
+});
+
+// 角色选择样式切换
+document.addEventListener('click', function(e) {
+    if (e.target.classList.contains('role-btn')) {
+        document.querySelectorAll('.role-btn').forEach(b => {
+            b.classList.remove('bg-primary-light', 'border-primary-dark', 'text-primary-dark', 'font-medium');
+            b.classList.add('border-gray-200');
+        });
+        e.target.classList.remove('border-gray-200');
+        e.target.classList.add('bg-primary-light', 'border-primary-dark', 'text-primary-dark', 'font-medium');
+        document.getElementById('loginRole').value = e.target.dataset.role;
+    }
+});
+
+// ---------- 公共页面：注册 ----------
+function PageRegister() {
+    return `
+    <div class="min-h-screen bg-surface flex flex-col">
+        <div class="bg-white px-4 py-3 flex items-center shadow-sm sticky top-0 z-10">
+            <button data-action="back" class="p-2 -ml-2 text-text-sub">←</button>
+            <h1 class="text-lg font-semibold ml-2">注册账号</h1>
+        </div>
+        <div class="p-6 max-w-md mx-auto w-full">
+            <form id="regForm" class="space-y-4 bg-white p-6 rounded-2xl shadow-sm">
+                <div>
+                    <label class="block text-sm font-medium mb-1">手机号</label>
+                    <input type="tel" id="regPhone" required placeholder="11位手机号" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary-dark outline-none">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">姓名</label>
+                    <input type="text" id="regName" required placeholder="真实姓名" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary-dark outline-none">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">学号</label>
+                    <input type="text" id="regStudentId" required placeholder="在校学号" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary-dark outline-none">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">密码</label>
+                    <input type="password" id="regPwd" required placeholder="设置密码" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary-dark outline-none">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">注册身份</label>
+                    <select id="regRole" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary-dark outline-none bg-white">
+                        <option value="user">在校学生（下单用户）</option>
+                        <option value="delivery">兼职配送员</option>
+                    </select>
+                </div>
+                <button type="submit" class="w-full bg-primary-dark text-white py-3 rounded-xl font-semibold shadow-md mt-2">立即注册</button>
+            </form>
+        </div>
+    </div>`;
+}
+
+document.addEventListener('submit', function(e) {
+    if (e.target.id === 'regForm') {
+        e.preventDefault();
+        const newUser = {
+            id: DataStore.generateId('u'),
+            phone: document.getElementById('regPhone').value,
+            name: document.getElementById('regName').value,
+            role: document.getElementById('regRole').value,
+            studentId: document.getElementById('regStudentId').value,
+            status: 'normal',
+            balance: 0,
+            createdAt: new Date().toISOString()
+        };
+        DataStore.addItem('users', newUser);
+        alert('注册成功！请登录');
+        Router.navigate('login');
+    }
+});
+
+// ---------- 用户端：首页 ----------
+function PageUserHome() {
+    const announcements = DataStore.getList('announcements').slice(0, 3);
+    const unread = DataStore.getList('messages').filter(m => m.userId === State.user.id && !m.isRead).length;
+    
+    return `
+    <div class="min-h-screen pb-24 bg-surface">
+        <!-- 顶部栏 -->
+        <div class="bg-gradient-to-r from-primary-dark to-primary px-4 pt-12 pb-6 rounded-b-3xl shadow-lg relative overflow-hidden">
+            <div class="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full -mr-10 -mt-10"></div>
+            <div class="flex justify-between items-start relative z-10">
+                <div>
+                    <div class="text-white/80 text-sm mb-1">📍 当前位置</div>
+                    <div class="text-white font-semibold text-lg">东校区 · 3号楼附近</div>
+                </div>
+                <div class="flex gap-3">
+                    <button data-action="navigate" data-target="user/message" class="relative bg-white/20 backdrop-blur p-2 rounded-full text-white">
+                        🔔
+                        ${unread > 0 ? `<span class="absolute -top-1 -right-1 bg-secondary text-white text-xs w-5 h-5 rounded-full flex items-center justify-center">${unread}</span>` : ''}
+                    </button>
+                </div>
+            </div>
+            <!-- 搜索栏 -->
+            <div class="mt-4 relative">
+                <input type="text" placeholder="搜索服务、订单..." class="w-full bg-white/95 backdrop-blur px-4 py-3 pl-10 rounded-xl text-sm outline-none shadow-lg">
+                <span class="absolute left-3 top-3 text-text-light">🔍</span>
+            </div>
+        </div>
+
+        <!-- 服务入口 -->
+        <div class="px-4 -mt-4 relative z-10">
+            <div class="bg-white rounded-2xl shadow-sm p-4 grid grid-cols-4 gap-4">
+                ${CONFIG.SERVICE_TYPES.map(s => `
+                    <button onclick="Router.navigate('user/order/create', {type: '${s.id}'})" class="flex flex-col items-center gap-2 group">
+                        <div class="w-12 h-12 rounded-2xl bg-primary-light flex items-center justify-center text-2xl group-active:scale-90 transition shadow-sm">${s.icon}</div>
+                        <span class="text-xs font-medium text-text-main">${s.name}</span>
+                    </button>
+                `).join('')}
+            </div>
+        </div>
+
+        <!-- 公告轮播 -->
+        <div class="px-4 mt-4">
+            <div class="bg-white rounded-2xl p-4 shadow-sm">
+                <div class="flex items-center gap-2 mb-3">
+                    <span class="bg-secondary/10 text-secondary text-xs px-2 py-1 rounded-lg font-medium">公告</span>
+                    <span class="text-sm font-medium">平台最新动态</span>
+                </div>
+                <div class="space-y-2">
+                    ${announcements.map(a => `
+                        <div class="flex items-start gap-3 text-sm border-b border-gray-50 last:border-0 pb-2 last:pb-0">
+                            <span class="text-text-light text-xs mt-0.5">${a.createdAt.slice(5,10)}</span>
+                            <div class="flex-1">
+                                <div class="text-text-main font-medium">${a.title}</div>
+                                <div class="text-text-sub text-xs mt-0.5">${a.content}</div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        </div>
+
+        <!-- 快捷入口 -->
+        <div class="px-4 mt-4 grid grid-cols-2 gap-3">
+            <button data-action="navigate" data-target="user/order/list" class="bg-white p-4 rounded-2xl shadow-sm flex items-center gap-3 active:scale-95 transition">
+                <div class="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-blue-500">📋</div>
+                <div class="text-left"><div class="font-medium text-sm">我的订单</div><div class="text-xs text-text-sub">查看全部订单</div></div>
+            </button>
+            <button data-action="navigate" data-target="user/address" class="bg-white p-4 rounded-2xl shadow-sm flex items-center gap-3 active:scale-95 transition">
+                <div class="w-10 h-10 rounded-xl bg-green-50 flex items-center justify-center text-green-500">📍</div>
+                <div class="text-left"><div class="font-medium text-sm">地址管理</div><div class="text-xs text-text-sub">常用收货地址</div></div>
+            </button>
+        </div>
+
+        <!-- 底部导航 -->
+        ${renderUserTabBar('home')}
+    </div>`;
+}
+
+// ---------- 用户端：创建订单 ----------
+function PageUserOrderCreate(params = {}) {
+    const preselectedType = params.type || 'express';
+    const addresses = DataStore.getByUserId('addresses', State.user.id);
+    const defaultAddr = addresses.find(a => a.isDefault) || addresses[0];
+    
+    return `
+    <div class="min-h-screen pb-20 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <button data-action="back" class="p-2 -ml-2 text-text-sub">←</button>
+            <h1 class="text-lg font-semibold ml-2">发布需求</h1>
+        </div>
+
+        <form id="orderForm" class="p-4 space-y-3">
+            <!-- 服务类型 -->
+            <div class="bg-white rounded-2xl p-4 shadow-sm">
+                <label class="block text-sm font-medium mb-2">服务类型</label>
+                <div class="grid grid-cols-2 gap-2">
+                    ${CONFIG.SERVICE_TYPES.map(s => `
+                        <label class="cursor-pointer">
+                            <input type="radio" name="orderType" value="${s.id}" ${s.id===preselectedType?'checked':''} class="peer hidden">
+                            <div class="border border-gray-200 rounded-xl p-3 text-center peer-checked:border-primary-dark peer-checked:bg-primary-light transition">
+                                <div class="text-xl mb-1">${s.icon}</div>
+                                <div class="text-sm font-medium">${s.name}</div>
+                            </div>
+                        </label>
+                    `).join('')}
+                </div>
+            </div>
+
+            <!-- 地址信息 -->
+            <div class="bg-white rounded-2xl p-4 shadow-sm space-y-3">
+                <div class="flex justify-between items-center">
+                    <label class="text-sm font-medium">取货/购买地点</label>
+                    <select name="fromPoint" class="text-sm bg-gray-50 rounded-lg px-2 py-1 outline-none">
+                        <option>菜鸟驿站（东校区）</option>
+                        <option>京东快递点</option>
+                        <option>顺丰快递点</option>
+                        <option>第一食堂</option>
+                        <option>第二食堂</option>
+                        <option>校园超市</option>
+                    </select>
+                </div>
+                <div class="border-t border-gray-100 pt-3">
+                    <label class="text-sm font-medium block mb-2">收货地址</label>
+                    ${defaultAddr ? `
+                        <div class="bg-primary-light/50 rounded-xl p-3 flex justify-between items-center" onclick="Router.navigate('user/address')">
+                            <div>
+                                <div class="font-medium text-sm">${defaultAddr.tag} · ${defaultAddr.detail}</div>
+                                <div class="text-xs text-text-sub mt-1">${defaultAddr.contact} ${defaultAddr.phone}</div>
+                            </div>
+                            <span class="text-text-sub text-xs">更换 ></span>
+                        </div>
+                    ` : '<div class="text-sm text-text-sub" onclick="Router.navigate(\'user/address\')">+ 添加收货地址</div>'}
+                </div>
+            </div>
+
+            <!-- 物品信息 -->
+            <div class="bg-white rounded-2xl p-4 shadow-sm space-y-3">
+                <label class="text-sm font-medium block">物品信息</label>
+                <input type="text" name="itemName" placeholder="物品名称（如：快递包裹）" required class="w-full bg-gray-50 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/20">
+                
+                <div class="grid grid-cols-2 gap-2 text-sm">
+                    <select name="itemType" class="bg-gray-50 rounded-xl px-3 py-2.5 outline-none">
+                        <option value="normal">普通物品</option>
+                        <option value="fresh">生鲜</option>
+                        <option value="fragile">易碎</option>
+                        <option value="valuable">贵重</option>
+                    </select>
+                    <input type="text" name="pickupCode" placeholder="取件码（如适用）" class="bg-gray-50 rounded-xl px-3 py-2.5 outline-none">
+                </div>
+                
+                <textarea name="remark" placeholder="备注说明（如：不要辣、指定品牌、轻拿轻放）" rows="2" class="w-full bg-gray-50 rounded-xl px-3 py-2.5 text-sm outline-none resize-none"></textarea>
+            </div>
+
+            <!-- 配送选项 -->
+            <div class="bg-white rounded-2xl p-4 shadow-sm space-y-3">
+                <label class="text-sm font-medium block">配送选项</label>
+                <div class="flex gap-3 text-sm">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="radio" name="deliveryMethod" value="door" checked class="accent-primary-dark">
+                        <span>送货上门</span>
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="radio" name="deliveryMethod" value="locker" class="accent-primary-dark">
+                        <span>智能柜自提</span>
+                    </label>
+                </div>
+                <div class="flex flex-wrap gap-2 text-sm">
+                    <label class="flex items-center gap-1 bg-gray-50 px-3 py-1.5 rounded-lg cursor-pointer">
+                        <input type="checkbox" name="silent" class="accent-primary-dark">
+                        <span>静默配送</span>
+                    </label>
+                    <label class="flex items-center gap-1 bg-gray-50 px-3 py-1.5 rounded-lg cursor-pointer">
+                        <input type="checkbox" name="urgent" class="accent-secondary">
+                        <span class="text-secondary-dark">加急配送 (+¥3)</span>
+                    </label>
+                </div>
+                <div class="flex items-center gap-2 text-sm">
+                    <span class="text-text-sub">预约时间：</span>
+                    <input type="datetime-local" name="appointment" class="bg-gray-50 rounded-lg px-2 py-1 text-xs outline-none">
+                </div>
+            </div>
+
+            <!-- 费用预估 -->
+            <div class="bg-white rounded-2xl p-4 shadow-sm flex justify-between items-center">
+                <div>
+                    <div class="text-sm text-text-sub">预估费用</div>
+                    <div class="text-2xl font-bold text-secondary-dark" id="pricePreview">¥3.50</div>
+                </div>
+                <button type="button" id="calcPriceBtn" class="text-xs bg-gray-100 px-3 py-1.5 rounded-lg text-text-sub">重新计算</button>
+            </div>
+
+            <button type="submit" class="w-full bg-primary-dark text-white font-semibold py-3.5 rounded-xl shadow-lg shadow-sky-200 active:scale-95 transition text-lg">
+                立即下单
+            </button>
+        </form>
+    </div>`;
+}
+
+// 订单表单事件
+document.addEventListener('submit', function(e) {
+    if (e.target.id === 'orderForm') {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const orderType = fd.get('orderType');
+        const from = fd.get('fromPoint');
+        const distance = Utils.getDistanceLabel(from);
+        const isUrgent = fd.get('urgent') === 'on';
+        const isFragile = fd.get('itemType') === 'fragile';
+        
+        const price = Utils.calculatePrice(orderType, distance, { urgent: isUrgent, fragile: isFragile });
+        
+        const newOrder = {
+            id: 'O' + Date.now(),
+            userId: State.user.id,
+            type: orderType,
+            status: 'pending',
+            from: from,
+            to: '用户默认地址', // 简化
+            itemInfo: {
+                name: fd.get('itemName'),
+                type: fd.get('itemType'),
+                code: fd.get('pickupCode') || '',
+                remark: fd.get('remark') || ''
+            },
+            deliveryOption: {
+                method: fd.get('deliveryMethod'),
+                silent: fd.get('silent') === 'on',
+                urgent: isUrgent,
+                appointmentDate: fd.get('appointment') || ''
+            },
+            price: parseFloat(price),
+            deliveryManId: '',
+            rating: 0,
+            comment: '',
+            timeline: [{ time: Utils.formatDate(new Date()), event: '用户下单' }],
+            createdAt: new Date().toISOString()
+        };
+        
+        DataStore.addItem('orders', newOrder);
+        alert('下单成功！');
+        Router.navigate('user/order/list');
+    }
+});
+
+// 实时计算价格
+document.addEventListener('click', function(e) {
+    if (e.target.id === 'calcPriceBtn') {
+        const form = document.getElementById('orderForm');
+        const fd = new FormData(form);
+        const from = fd.get('fromPoint');
+        const distance = Utils.getDistanceLabel(from);
+        const price = Utils.calculatePrice(fd.get('orderType'), distance, {
+            urgent: fd.get('urgent') === 'on',
+            fragile: fd.get('itemType') === 'fragile'
+        });
+        document.getElementById('pricePreview').textContent = '¥' + price;
+    }
+});
+
+// ---------- 用户端：订单列表 ----------
+function PageUserOrderList() {
+    const orders = DataStore.getList('orders').filter(o => o.userId === State.user.id).sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const tabs = [
+        { key: 'all', label: '全部' },
+        { key: 'pending', label: '待接单' },
+        { key: 'accepted,delivering,picked', label: '进行中' },
+        { key: 'completed', label: '已完成' }
+    ];
+    
+    // 从URL参数获取当前tab（简化处理）
+    const currentTab = 'all';
+    
+    return `
+    <div class="min-h-screen pb-24 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <button data-action="back" class="p-2 -ml-2 text-text-sub">←</button>
+            <h1 class="text-lg font-semibold ml-2">我的订单</h1>
+        </div>
+        
+        <!-- 标签栏 -->
+        <div class="bg-white flex border-b border-gray-100 sticky top-12 z-10">
+            ${tabs.map(t => `
+                <button class="flex-1 py-3 text-sm font-medium ${currentTab===t.key ? 'text-primary-dark border-b-2 border-primary-dark' : 'text-text-sub'}" 
+                    onclick="filterOrders('${t.key}')">${t.label}</button>
+            `).join('')}
+        </div>
+        
+        <div id="orderListContainer" class="p-3 space-y-3">
+            ${orders.length === 0 ? '<div class="text-center text-text-sub py-12">暂无订单</div>' : 
+              orders.map(o => renderOrderCard(o)).join('')}
+        </div>
+        
+        ${renderUserTabBar('orders')}
+    </div>`;
+}
+
+function renderOrderCard(o) {
+    const status = CONFIG.ORDER_STATUS[o.status.toUpperCase()] || CONFIG.ORDER_STATUS.PENDING;
+    const typeName = CONFIG.SERVICE_TYPES.find(t => t.id === o.type)?.name || o.type;
+    
+    return `
+    <div class="bg-white rounded-2xl p-4 shadow-sm active:scale-[0.99] transition" onclick="Router.navigate('user/order/${o.id}')">
+        <div class="flex justify-between items-start mb-3">
+            <div class="flex items-center gap-2">
+                <span class="bg-gray-100 text-xs px-2 py-1 rounded-lg">${typeName}</span>
+                <span class="status-badge ${status.color}">${status.label}</span>
+            </div>
+            <span class="text-xs text-text-light">${o.id.slice(-6)}</span>
+        </div>
+        <div class="space-y-1 mb-3">
+            <div class="flex items-start gap-2 text-sm">
+                <span class="text-text-light">取:</span>
+                <span class="text-text-main">${o.from}</span>
+            </div>
+            <div class="flex items-start gap-2 text-sm">
+                <span class="text-text-light">送:</span>
+                <span class="text-text-main">${o.to}</span>
+            </div>
+        </div>
+        <div class="flex justify-between items-center border-t border-gray-50 pt-3">
+            <span class="font-bold text-secondary-dark">${Utils.formatMoney(o.price)}</span>
+            <span class="text-xs text-text-light">${Utils.formatDate(o.createdAt, true)}</span>
+        </div>
+    </div>`;
+}
+
+// 简单的订单筛选（实际为重新渲染，这里用DOM操作简化）
+window.filterOrders = function(tab) {
+    const all = DataStore.getList('orders').filter(o => o.userId === State.user.id).sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
+    let filtered = all;
+    if (tab !== 'all') {
+        const statuses = tab.split(',');
+        filtered = all.filter(o => statuses.includes(o.status));
+    }
+    const container = document.getElementById('orderListContainer');
+    if (container) {
+        container.innerHTML = filtered.length === 0 ? '<div class="text-center text-text-sub py-12">暂无订单</div>' : filtered.map(o => renderOrderCard(o)).join('');
+    }
+};
+
+// ---------- 用户端：订单详情 ----------
+function PageUserOrderDetail(params) {
+    const order = DataStore.getById('orders', params.id);
+    if (!order) return '<div class="p-10 text-center">订单不存在</div>';
+    
+    const status = CONFIG.ORDER_STATUS[order.status.toUpperCase()];
+    const deliveryMan = order.deliveryManId ? DataStore.getById('users', order.deliveryManId) : null;
+    
+    return `
+    <div class="min-h-screen pb-20 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <button data-action="back" class="p-2 -ml-2 text-text-sub">←</button>
+            <h1 class="text-lg font-semibold ml-2">订单详情</h1>
+        </div>
+        
+        <!-- 状态卡片 -->
+        <div class="bg-white m-3 rounded-2xl p-4 shadow-sm">
+            <div class="flex items-center gap-3 mb-4">
+                <div class="w-12 h-12 rounded-full ${status.color.split(' ')[0]} flex items-center justify-center text-2xl">
+                    ${order.status === 'completed' ? '✅' : order.status === 'delivering' ? '🚚' : '⏳'}
+                </div>
+                <div>
+                    <div class="font-bold text-lg">${status.label}</div>
+                    <div class="text-sm text-text-sub">订单号: ${order.id}</div>
+                </div>
+            </div>
+            
+            <!-- 时间轴 -->
+            <div class="border-l-2 border-gray-200 ml-5 space-y-4 pb-2">
+                ${order.timeline.map((t, i) => `
+                    <div class="relative pl-4">
+                        <div class="absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full ${i===0?'bg-primary-dark':'bg-gray-300'}"></div>
+                        <div class="text-xs text-text-light">${t.time}</div>
+                        <div class="text-sm text-text-main mt-0.5">${t.event}</div>
+                    </div>
+                `).join('')}
+            </div>
+        </div>
+        
+        <!-- 配送员信息 -->
+        ${deliveryMan ? `
+        <div class="bg-white mx-3 rounded-2xl p-4 shadow-sm flex items-center gap-3">
+            <div class="w-10 h-10 rounded-full bg-primary-light flex items-center justify-center text-lg">👤</div>
+            <div class="flex-1">
+                <div class="font-medium text-sm">${deliveryMan.name} <span class="text-xs text-text-sub">⭐ ${deliveryMan.rating || '4.8'}</span></div>
+                <div class="text-xs text-text-sub">校内认证配送员</div>
+            </div>
+            <a href="tel:${deliveryMan.phone}" class="bg-primary-light text-primary-dark px-3 py-1.5 rounded-lg text-sm font-medium">联系</a>
+        </div>
+        ` : ''}
+        
+        <!-- 订单信息 -->
+        <div class="bg-white mx-3 mt-3 rounded-2xl p-4 shadow-sm space-y-2 text-sm">
+            <div class="flex justify-between"><span class="text-text-sub">服务类型</span><span>${CONFIG.SERVICE_TYPES.find(t=>t.id===order.type)?.name}</span></div>
+            <div class="flex justify-between"><span class="text-text-sub">物品名称</span><span>${order.itemInfo.name}</span></div>
+            <div class="flex justify-between"><span class="text-text-sub">取货地点</span><span>${order.from}</span></div>
+            <div class="flex justify-between"><span class="text-text-sub">收货地址</span><span>${order.to}</span></div>
+            <div class="flex justify-between"><span class="text-text-sub">配送方式</span><span>${order.deliveryOption.silent?'静默配送':'送货上门'}</span></div>
+            <div class="border-t border-gray-100 pt-2 flex justify-between font-bold text-base">
+                <span>实付金额</span><span class="text-secondary-dark">${Utils.formatMoney(order.price)}</span>
+            </div>
+        </div>
+        
+        <!-- 操作按钮 -->
+        <div class="mx-3 mt-4 space-y-2">
+            ${order.status === 'pending' ? `<button onclick="cancelOrder('${order.id}')" class="w-full bg-white border border-gray-200 text-text-sub py-3 rounded-xl font-medium">取消订单</button>` : ''}
+            ${order.status === 'completed' && !order.rating ? `<button onclick="rateOrder('${order.id}')" class="w-full bg-secondary text-white py-3 rounded-xl font-medium shadow-md">评价订单</button>` : ''}
+        </div>
+    </div>`;
+}
+
+window.cancelOrder = function(id) {
+    if (!confirm('确定取消该订单？')) return;
+    DataStore.updateItem('orders', id, { status: 'cancelled', timeline: [{ time: Utils.formatDate(new Date()), event: '用户取消订单' }] });
+    alert('订单已取消');
+    Router.navigate('user/order/list');
+};
+
+window.rateOrder = function(id) {
+    const rating = prompt('请评分 1-5 星：', '5');
+    if (!rating) return;
+    const comment = prompt('评价内容（可选）：', '');
+    DataStore.updateItem('orders', id, { rating: parseInt(rating), comment: comment || '好评' });
+    alert('评价成功！');
+    Router.navigate('user/order/list');
+};
+
+// ---------- 用户端：消息中心 ----------
+function PageUserMessage() {
+    const msgs = DataStore.getByUserId('messages', State.user.id).sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
+    // 标记已读
+    msgs.filter(m => !m.isRead).forEach(m => DataStore.updateItem('messages', m.id, { isRead: true }));
+    
+    return `
+    <div class="min-h-screen pb-24 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <button data-action="back" class="p-2 -ml-2 text-text-sub">←</button>
+            <h1 class="text-lg font-semibold ml-2">消息中心</h1>
+        </div>
+        <div class="p-3 space-y-3">
+            ${msgs.length === 0 ? '<div class="text-center text-text-sub py-12">暂无消息</div>' : 
+              msgs.map(m => `
+                <div class="bg-white rounded-2xl p-4 shadow-sm ${!m.isRead ? 'border-l-4 border-primary-dark' : ''}">
+                    <div class="flex justify-between items-start mb-1">
+                        <span class="text-xs font-medium ${m.type==='order'?'text-primary-dark':'text-secondary-dark'}">${m.type==='order'?'订单':'系统'}</span>
+                        <span class="text-xs text-text-light">${m.createdAt.slice(5,16)}</span>
+                    </div>
+                    <div class="font-medium text-sm mb-1">${m.title}</div>
+                    <div class="text-sm text-text-sub">${m.content}</div>
+                </div>
+              `).join('')}
+        </div>
+        ${renderUserTabBar('message')}
+    </div>`;
+}
+
+// ---------- 用户端：个人中心 ----------
+function PageUserProfile() {
+    const user = State.user;
+    const coupons = DataStore.getByUserId('coupons', user.id).filter(c => !c.isUsed).length;
+    
+    return `
+    <div class="min-h-screen pb-24 bg-surface">
+        <div class="bg-gradient-to-br from-primary-dark to-primary px-4 pt-12 pb-8 rounded-b-3xl">
+            <div class="flex items-center gap-4">
+                <div class="w-16 h-16 bg-white rounded-full flex items-center justify-center text-3xl shadow-lg">👤</div>
+                <div class="text-white">
+                    <div class="text-xl font-bold">${user.name}</div>
+                    <div class="text-sm opacity-90">${user.studentId || user.phone}</div>
+                </div>
+            </div>
+            <div class="flex gap-4 mt-6">
+                <div class="bg-white/20 backdrop-blur rounded-xl px-4 py-2 text-white text-center flex-1">
+                    <div class="text-lg font-bold">${Utils.formatMoney(user.balance)}</div>
+                    <div class="text-xs opacity-90">账户余额</div>
+                </div>
+                <div class="bg-white/20 backdrop-blur rounded-xl px-4 py-2 text-white text-center flex-1">
+                    <div class="text-lg font-bold">${coupons}</div>
+                    <div class="text-xs opacity-90">优惠券</div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="px-4 -mt-4 space-y-3">
+            <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+                ${renderMenuItem('📍', '地址管理', 'user/address', '添加或修改收货地址')}
+                ${renderMenuItem('💰', '我的钱包', 'user/wallet', '余额、充值、提现')}
+                ${renderMenuItem('🎫', '优惠券', 'user/coupon', '查看可用优惠券')}
+            </div>
+            <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+                ${renderMenuItem('❓', '帮助与反馈', '', '常见问题、在线客服')}
+                ${renderMenuItem('⚙️', '设置', '', '账号安全、通知设置')}
+            </div>
+            <button data-action="logout" class="w-full bg-white text-red-500 py-3 rounded-2xl font-medium shadow-sm mt-2">退出登录</button>
+        </div>
+        
+        ${renderUserTabBar('profile')}
+    </div>`;
+}
+
+function renderMenuItem(icon, title, target, desc) {
+    const clickAttr = target ? `onclick="Router.navigate('${target}')" data-action="navigate" data-target="${target}"` : '';
+    return `
+    <div class="flex items-center gap-3 p-4 border-b border-gray-50 last:border-0 active:bg-gray-50 cursor-pointer" ${clickAttr}>
+        <div class="w-8 h-8 rounded-lg bg-gray-50 flex items-center justify-center text-lg">${icon}</div>
+        <div class="flex-1">
+            <div class="text-sm font-medium">${title}</div>
+            <div class="text-xs text-text-sub mt-0.5">${desc}</div>
+        </div>
+        <span class="text-text-light text-xs">></span>
+    </div>`;
+}
+
+// ---------- 用户端：地址管理 ----------
+function PageUserAddress() {
+    const addrs = DataStore.getByUserId('addresses', State.user.id);
+    return `
+    <div class="min-h-screen pb-20 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <button data-action="back" class="p-2 -ml-2 text-text-sub">←</button>
+            <h1 class="text-lg font-semibold ml-2">收货地址</h1>
+        </div>
+        <div class="p-3 space-y-3">
+            ${addrs.map(a => `
+                <div class="bg-white rounded-2xl p-4 shadow-sm relative">
+                    ${a.isDefault ? '<span class="absolute top-3 right-3 bg-primary-light text-primary-dark text-xs px-2 py-0.5 rounded">默认</span>' : ''}
+                    <div class="font-medium text-sm mb-1">${a.tag} · ${a.detail}</div>
+                    <div class="text-xs text-text-sub">${a.contact} ${a.phone}</div>
+                </div>
+            `).join('')}
+            <button onclick="addAddress()" class="w-full border-2 border-dashed border-gray-300 text-text-sub py-3 rounded-2xl text-sm font-medium">+ 添加新地址</button>
+        </div>
+    </div>`;
+}
+
+window.addAddress = function() {
+    const detail = prompt('请输入详细地址（如：东区3号楼 502室）：');
+    if (!detail) return;
+    const tag = prompt('地址标签（如：宿舍、教学楼）：', '宿舍');
+    DataStore.addItem('addresses', {
+        id: DataStore.generateId('a'),
+        userId: State.user.id,
+        tag: tag || '其他',
+        detail: detail,
+        contact: State.user.name,
+        phone: State.user.phone,
+        isDefault: false
+    });
+    alert('添加成功');
+    Router.navigate('user/address');
+};
+
+// ---------- 用户端：钱包 ----------
+function PageUserWallet() {
+    return `
+    <div class="min-h-screen pb-20 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <button data-action="back" class="p-2 -ml-2 text-text-sub">←</button>
+            <h1 class="text-lg font-semibold ml-2">我的钱包</h1>
+        </div>
+        <div class="bg-gradient-to-br from-primary-dark to-primary mx-3 mt-3 rounded-2xl p-6 text-white text-center shadow-lg">
+            <div class="text-sm opacity-90 mb-1">当前余额</div>
+            <div class="text-4xl font-bold mb-4">${Utils.formatMoney(State.user.balance)}</div>
+            <div class="flex gap-3 justify-center">
+                <button onclick="walletAction('recharge')" class="bg-white text-primary-dark px-6 py-2 rounded-full font-medium text-sm shadow-md">充值</button>
+                <button onclick="walletAction('withdraw')" class="bg-white/20 text-white px-6 py-2 rounded-full font-medium text-sm backdrop-blur">提现</button>
+            </div>
+        </div>
+        <div class="mx-3 mt-4 bg-white rounded-2xl p-4 shadow-sm">
+            <div class="text-sm font-medium mb-3">账单明细</div>
+            <div class="text-center text-text-sub text-sm py-8">暂无明细记录</div>
+        </div>
+    </div>`;
+}
+
+window.walletAction = function(type) {
+    const amount = prompt(type === 'recharge' ? '请输入充值金额（模拟）' : '请输入提现金额（模拟）', '10');
+    if (!amount) return;
+    const num = parseFloat(amount);
+    const user = State.user;
+    const newBalance = type === 'recharge' ? user.balance + num : Math.max(0, user.balance - num);
+    DataStore.updateItem('users', user.id, { balance: newBalance });
+    State.user.balance = newBalance;
+    alert(type === 'recharge' ? '充值成功' : '提现申请已提交');
+    Router.navigate('user/wallet');
+};
+
+// ---------- 用户端：优惠券 ----------
+function PageUserCoupon() {
+    const coupons = DataStore.getByUserId('coupons', State.user.id);
+    return `
+    <div class="min-h-screen pb-20 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <button data-action="back" class="p-2 -ml-2 text-text-sub">←</button>
+            <h1 class="text-lg font-semibold ml-2">我的优惠券</h1>
+        </div>
+        <div class="p-3 space-y-3">
+            ${coupons.map(c => `
+                <div class="bg-white rounded-2xl p-4 shadow-sm flex items-center gap-4 ${c.isUsed?'opacity-50':''}">
+                    <div class="bg-secondary-light text-secondary-dark rounded-xl px-3 py-2 text-center min-w-[80px]">
+                        <div class="text-xl font-bold">¥${c.amount}</div>
+                        <div class="text-xs">满${c.minSpend}可用</div>
+                    </div>
+                    <div class="flex-1">
+                        <div class="font-medium text-sm">${c.title}</div>
+                        <div class="text-xs text-text-sub mt-1">有效期至 ${c.validDate}</div>
+                    </div>
+                    ${c.isUsed ? '<span class="text-xs text-text-light">已使用</span>' : '<span class="text-xs text-secondary-dark font-medium">未使用</span>'}
+                </div>
+            `).join('')}
+        </div>
+    </div>`;
+}
+
+// ---------- 用户端：底部导航栏组件 ----------
+function renderUserTabBar(active) {
+    const tabs = [
+        { key: 'home', icon: '🏠', label: '首页', target: 'user/home' },
+        { key: 'orders', icon: '📋', label: '订单', target: 'user/order/list' },
+        { key: 'message', icon: '💬', label: '消息', target: 'user/message' },
+        { key: 'profile', icon: '👤', label: '我的', target: 'user/profile' }
+    ];
+    return `
+    <div class="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100 flex justify-around items-center py-2 pb-safe z-50 safe-area-bottom">
+        ${tabs.map(t => `
+            <button data-action="navigate" data-target="${t.target}" 
+                class="flex flex-col items-center gap-1 px-4 py-1 ${active===t.key ? 'text-primary-dark' : 'text-text-light'}">
+                <span class="text-xl">${t.icon}</span>
+                <span class="text-[10px] font-medium">${t.label}</span>
+            </button>
+        `).join('')}
+    </div>`;
+}
+
+// ==================== 配送员端页面 ====================
+
+// ---------- 配送员：首页（接单大厅） ----------
+function PageDeliveryHome() {
+    const user = State.user;
+    // 获取待接单列表（未分配且不是自己的）
+    const pendingOrders = DataStore.getList('orders').filter(o => o.status === 'pending' && o.userId !== user.id).slice(0, 5);
+    
+    return `
+    <div class="min-h-screen pb-24 bg-surface">
+        <div class="bg-gradient-to-r from-secondary to-secondary-dark px-4 pt-12 pb-6 rounded-b-3xl text-white">
+            <div class="flex justify-between items-start">
+                <div>
+                    <div class="text-sm opacity-90">欢迎回来，${user.name}</div>
+                    <div class="text-2xl font-bold mt-1">今日已接 ${user.todayOrders || 0} 单</div>
+                </div>
+                <div class="bg-white/20 backdrop-blur px-3 py-1 rounded-full text-sm">
+                    ${user.status === 'normal' ? '🟢 在线接单' : '⚪ 休息中'}
+                </div>
+            </div>
+            <div class="flex gap-3 mt-4">
+                <div class="bg-white/10 backdrop-blur rounded-xl p-3 flex-1 text-center">
+                    <div class="text-lg font-bold">${user.rating || '4.8'}</div>
+                    <div class="text-xs opacity-80">评分</div>
+                </div>
+                <div class="bg-white/10 backdrop-blur rounded-xl p-3 flex-1 text-center">
+                    <div class="text-lg font-bold">${user.totalOrders || 0}</div>
+                    <div class="text-xs opacity-80">累计接单</div>
+                </div>
+                <div class="bg-white/10 backdrop-blur rounded-xl p-3 flex-1 text-center">
+                    <div class="text-lg font-bold">${Utils.formatMoney(user.balance)}</div>
+                    <div class="text-xs opacity-80">账户余额</div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="px-4 mt-4">
+            <div class="flex justify-between items-center mb-3">
+                <h2 class="font-bold text-lg">可接订单</h2>
+                <span class="text-xs text-text-sub">实时刷新</span>
+            </div>
+            <div class="space-y-3">
+                ${pendingOrders.length === 0 ? '<div class="text-center text-text-sub py-8 bg-white rounded-2xl">暂无待接订单</div>' :
+                  pendingOrders.map(o => `
+                    <div class="bg-white rounded-2xl p-4 shadow-sm">
+                        <div class="flex justify-between items-start mb-2">
+                            <span class="bg-blue-50 text-blue-600 text-xs px-2 py-1 rounded-lg">${CONFIG.SERVICE_TYPES.find(t=>t.id===o.type)?.name}</span>
+                            <span class="font-bold text-secondary-dark">${Utils.formatMoney(o.price)}</span>
+                        </div>
+                        <div class="text-sm space-y-1 mb-3">
+                            <div class="flex gap-2"><span class="text-text-light">取:</span><span>${o.from}</span></div>
+                            <div class="flex gap-2"><span class="text-text-light">送:</span><span>${o.to}</span></div>
+                            <div class="flex gap-2"><span class="text-text-light">物:</span><span>${o.itemInfo.name}</span></div>
+                        </div>
+                        <button onclick="acceptOrder('${o.id}')" class="w-full bg-primary-dark text-white py-2 rounded-xl text-sm font-medium active:scale-95 transition">立即抢单</button>
+                    </div>
+                  `).join('')}
+            </div>
+        </div>
+        
+        ${renderDeliveryTabBar('home')}
+    </div>`;
+}
+
+window.acceptOrder = function(orderId) {
+    const order = DataStore.getById('orders', orderId);
+    if (order.status !== 'pending') { alert('来晚了，订单已被接走'); return; }
+    
+    DataStore.updateItem('orders', orderId, {
+        status: 'accepted',
+        deliveryManId: State.user.id,
+        timeline: [...order.timeline, { time: Utils.formatDate(new Date()), event: '骑手接单' }]
+    });
+    
+    // 更新骑手统计
+    const me = State.user;
+    DataStore.updateItem('users', me.id, {
+        todayOrders: (me.todayOrders || 0) + 1,
+        totalOrders: (me.totalOrders || 0) + 1
+    });
+    State.user.todayOrders = (me.todayOrders || 0) + 1;
+    
+    alert('抢单成功！请尽快取货');
+    Router.navigate('delivery/orders');
+};
+
+// ---------- 配送员：我的订单 ----------
+function PageDeliveryOrders() {
+    const myOrders = DataStore.getList('orders').filter(o => o.deliveryManId === State.user.id).sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const tabs = [
+        { key: 'accepted,picked,delivering', label: '进行中' },
+        { key: 'completed', label: '已完成' }
+    ];
+    
+    return `
+    <div class="min-h-screen pb-24 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <h1 class="text-lg font-semibold">我的配送</h1>
+        </div>
+        <div class="flex border-b border-gray-100 bg-white sticky top-12 z-10">
+            ${tabs.map(t => `<button class="flex-1 py-3 text-sm font-medium text-text-sub">${t.label}</button>`).join('')}
+        </div>
+        <div class="p-3 space-y-3">
+            ${myOrders.map(o => {
+                const status = CONFIG.ORDER_STATUS[o.status.toUpperCase()];
+                const nextAction = o.status === 'accepted' ? '确认取货' : o.status === 'picked' ? '确认送达' : '';
+                const nextFn = o.status === 'accepted' ? `pickupOrder('${o.id}')` : o.status === 'picked' ? `completeOrder('${o.id}')` : '';
+                return `
+                <div class="bg-white rounded-2xl p-4 shadow-sm">
+                    <div class="flex justify-between mb-2">
+                        <span class="status-badge ${status.color}">${status.label}</span>
+                        <span class="text-xs text-text-light">${o.id.slice(-6)}</span>
+                    </div>
+                    <div class="text-sm space-y-1 mb-3">
+                        <div>取: ${o.from}</div>
+                        <div>送: ${o.to}</div>
+                        <div>物品: ${o.itemInfo.name}</div>
+                    </div>
+                    ${nextAction ? `<button onclick="${nextFn}" class="w-full bg-primary-dark text-white py-2 rounded-xl text-sm font-medium">${nextAction}</button>` : ''}
+                </div>`;
+            }).join('')}
+        </div>
+        ${renderDeliveryTabBar('orders')}
+    </div>`;
+}
+
+window.pickupOrder = function(id) {
+    const order = DataStore.getById('orders', id);
+    DataStore.updateItem('orders', id, {
+        status: 'picked',
+        timeline: [...order.timeline, { time: Utils.formatDate(new Date()), event: '已取货' }]
+    });
+    alert('取货确认成功，开始配送');
+    Router.navigate('delivery/orders');
+};
+
+window.completeOrder = function(id) {
+    const order = DataStore.getById('orders', id);
+    DataStore.updateItem('orders', id, {
+        status: 'completed',
+        timeline: [...order.timeline, { time: Utils.formatDate(new Date()), event: '配送完成' }]
+    });
+    // 给骑手加钱（简化）
+    const me = State.user;
+    DataStore.updateItem('users', me.id, { balance: me.balance + order.price * 0.7 });
+    State.user.balance += order.price * 0.7;
+    alert('配送完成！收入已到账');
+    Router.navigate('delivery/orders');
+};
+
+// ---------- 配送员：收益 ----------
+function PageDeliveryEarnings() {
+    return `
+    <div class="min-h-screen pb-24 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <h1 class="text-lg font-semibold">我的收益</h1>
+        </div>
+        <div class="bg-gradient-to-br from-secondary to-secondary-dark mx-3 mt-3 rounded-2xl p-6 text-white text-center shadow-lg">
+            <div class="text-sm opacity-90 mb-1">账户余额</div>
+            <div class="text-4xl font-bold mb-4">${Utils.formatMoney(State.user.balance)}</div>
+            <button onclick="withdrawDelivery()" class="bg-white text-secondary-dark px-8 py-2 rounded-full font-medium text-sm shadow-md">申请提现</button>
+        </div>
+        <div class="mx-3 mt-4 bg-white rounded-2xl p-4 shadow-sm">
+            <div class="text-sm font-medium mb-3">今日统计</div>
+            <div class="grid grid-cols-3 gap-4 text-center">
+                <div><div class="text-lg font-bold text-text-main">${State.user.todayOrders || 0}</div><div class="text-xs text-text-sub">接单数</div></div>
+                <div><div class="text-lg font-bold text-text-main">${State.user.totalOrders || 0}</div><div class="text-xs text-text-sub">累计单</div></div>
+                <div><div class="text-lg font-bold text-text-main">${State.user.rating || '4.8'}</div><div class="text-xs text-text-sub">评分</div></div>
+            </div>
+        </div>
+        ${renderDeliveryTabBar('earnings')}
+    </div>`;
+}
+
+window.withdrawDelivery = function() {
+    const amount = prompt('请输入提现金额：', '10');
+    if (!amount) return;
+    const num = parseFloat(amount);
+    if (num > State.user.balance) { alert('余额不足'); return; }
+    DataStore.updateItem('users', State.user.id, { balance: State.user.balance - num });
+    State.user.balance -= num;
+    alert('提现申请已提交（模拟）');
+    Router.navigate('delivery/earnings');
+};
+
+// ---------- 配送员：个人中心 ----------
+function PageDeliveryProfile() {
+    return `
+    <div class="min-h-screen pb-24 bg-surface">
+        <div class="bg-white px-4 py-3 flex items-center sticky top-0 z-20 shadow-sm">
+            <h1 class="text-lg font-semibold">个人中心</h1>
+        </div>
+        <div class="p-4">
+            <div class="bg-white rounded-2xl p-4 shadow-sm flex items-center gap-4 mb-4">
+                <div class="w-16 h-16 bg-primary-light rounded-full flex items-center justify-center text-3xl">👤</div>
+                <div>
+                    <div class="font-bold text-lg">${State.user.name}</div>
+                    <div class="text-sm text-text-sub">学号: ${State.user.studentId}</div>
+                </div>
+            </div>
+            <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+                ${renderMenuItem('📋', '配送规则', '', '查看平台配送规范')}
+                ${renderMenuItem('📞', '联系平台', '', '客服与投诉')}
+            </div>
+            <button data-action="logout" class="w-full bg-white text-red-500 py-3 rounded-2xl font-medium shadow-sm mt-4">退出登录</button>
+        </div>
+        ${renderDeliveryTabBar('profile')}
+    </div>`;
+}
+
+function renderDeliveryTabBar(active) {
+    const tabs = [
+        { key: 'home', icon: '🏠', label: '大厅', target: 'delivery/home' },
+        { key: 'orders', icon: '📦', label: '订单', target: 'delivery/orders' },
+        { key: 'earnings', icon: '💰', label: '收益', target: 'delivery/earnings' },
+        { key: 'profile', icon: '👤', label: '我的', target: 'delivery/profile' }
+    ];
+    return `
+    <div class="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100 flex justify-around items-center py-2 pb-safe z-50">
+        ${tabs.map(t => `
+            <button data-action="navigate" data-target="${t.target}" 
+                class="flex flex-col items-center gap-1 px-4 py-1 ${active===t.key ? 'text-secondary-dark' : 'text-text-light'}">
+                <span class="text-xl">${t.icon}</span>
+                <span class="text-[10px] font-medium">${t.label}</span>
+            </button>
+        `).join('')}
+    </div>`;
+}
+
+// ==================== 管理端页面（PC风格） ====================
+
+// ---------- 管理端：布局框架 ----------
+function renderAdminLayout(content, activeMenu) {
+    const menus = [
+        { key: 'dashboard', icon: '📊', label: '数据看板', target: 'admin/dashboard' },
+        { key: 'users', icon: '👥', label: '用户管理', target: 'admin/users' },
+        { key: 'deliverymen', icon: '🚴', label: '配送员管理', target: 'admin/deliverymen' },
+        { key: 'orders', icon: '📦', label: '订单管理', target: 'admin/orders' },
+        { key: 'config', icon: '⚙️', label: '服务配置', target: 'admin/config' },
+        { key: 'settings', icon: '🔧', label: '系统设置', target: 'admin/settings' }
+    ];
+    
+    const div = document.createElement('div');
+    div.className = 'min-h-screen bg-gray-50 flex';
+    div.innerHTML = `
+        <!-- 侧边栏 -->
+        <aside class="w-64 bg-white shadow-lg fixed h-full z-30 hidden md:flex flex-col">
+            <div class="p-6 border-b border-gray-100">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 bg-primary rounded-xl flex items-center justify-center text-xl shadow-md">🚚</div>
+                    <div>
+                        <div class="font-bold text-gray-800">${CONFIG.APP_NAME}</div>
+                        <div class="text-xs text-gray-500">管理后台</div>
+                    </div>
+                </div>
+            </div>
+            <nav class="flex-1 overflow-y-auto py-4">
+                ${menus.map(m => `
+                    <div class="sidebar-item px-6 py-3 cursor-pointer flex items-center gap-3 text-sm font-medium ${activeMenu===m.key?'active':''}" 
+                         onclick="Router.navigate('${m.target}')">
+                        <span>${m.icon}</span>
+                        <span>${m.label}</span>
+                    </div>
+                `).join('')}
+            </nav>
+            <div class="p-4 border-t border-gray-100">
+                <button data-action="logout" class="w-full text-left px-4 py-2 rounded-lg text-sm text-red-500 hover:bg-red-50 transition">退出登录</button>
+            </div>
+        </aside>
+        
+        <!-- 主内容区 -->
+        <main class="flex-1 md:ml-64">
+            <!-- 顶部栏 -->
+            <header class="bg-white shadow-sm px-8 py-4 flex justify-between items-center sticky top-0 z-20">
+                <div class="text-sm text-gray-500">当前位置: ${menus.find(m=>m.key===activeMenu)?.label || '管理后台'}</div>
+                <div class="flex items-center gap-4">
+                    <span class="text-sm text-gray-600">${State.user?.name}</span>
+                    <div class="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center">👤</div>
+                </div>
+            </header>
+            <div class="p-8">
+                ${content}
+            </div>
+        </main>
+        
+        <!-- 移动端提示 -->
+        <div class="md:hidden fixed inset-0 bg-gray-900/90 z-50 flex items-center justify-center text-white p-6 text-center">
+            <div>
+                <div class="text-4xl mb-4">💻</div>
+                <div class="text-lg font-bold">请使用电脑访问</div>
+                <div class="text-sm opacity-80 mt-2">管理后台针对PC端优化，请在电脑浏览器中打开以获得最佳体验</div>
+            </div>
+        </div>
+    `;
+    return div;
+}
+
+// ---------- 管理端：数据看板 ----------
+function PageAdminDashboard() {
+    const orders = DataStore.getList('orders');
+    const users = DataStore.getList('users');
+    const today = new Date().toISOString().slice(0,10);
+    const todayOrders = orders.filter(o => o.createdAt.startsWith(today));
+    const completionRate = orders.length ? Math.round((orders.filter(o=>o.status==='completed').length / orders.length)*100) : 0;
+    
+    // 模拟趋势数据
+    const trendData = [12, 19, 15, 25, 32, 28, 35];
+    const maxTrend = Math.max(...trendData);
+    
+    return renderAdminLayout(`
+        <div class="space-y-6">
+            <!-- 核心指标卡片 -->
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
+                <div class="bg-white p-6 rounded-2xl shadow-sm">
+                    <div class="text-sm text-gray-500 mb-1">今日订单量</div>
+                    <div class="text-3xl font-bold text-gray-800">${todayOrders.length}</div>
+                    <div class="text-xs text-green-500 mt-2">↑ 12% 较昨日</div>
+                </div>
+                <div class="bg-white p-6 rounded-2xl shadow-sm">
+                    <div class="text-sm text-gray-500 mb-1">订单完成率</div>
+                    <div class="text-3xl font-bold text-primary-dark">${completionRate}%</div>
+                    <div class="text-xs text-gray-400 mt-2">目标: 95%</div>
+                </div>
+                <div class="bg-white p-6 rounded-2xl shadow-sm">
+                    <div class="text-sm text-gray-500 mb-1">平均配送时长</div>
+                    <div class="text-3xl font-bold text-secondary-dark">18min</div>
+                    <div class="text-xs text-green-500 mt-2">↓ 5min 优化</div>
+                </div>
+                <div class="bg-white p-6 rounded-2xl shadow-sm">
+                    <div class="text-sm text-gray-500 mb-1">在线骑手</div>
+                    <div class="text-3xl font-bold text-gray-800">${users.filter(u=>u.role==='delivery').length}</div>
+                    <div class="text-xs text-gray-400 mt-2">总注册: ${users.filter(u=>u.role==='delivery').length}</div>
+                </div>
+            </div>
+            
+            <!-- 趋势图（纯CSS实现） -->
+            <div class="bg-white p-6 rounded-2xl shadow-sm">
+                <div class="flex justify-between items-center mb-6">
+                    <h3 class="font-bold text-gray-800">近7日订单趋势</h3>
+                    <select class="text-sm border border-gray-200 rounded-lg px-2 py-1 outline-none"><option>最近7天</option><option>最近30天</option></select>
+                </div>
+                <div class="h-48 flex items-end gap-3 px-2">
+                    ${trendData.map((v, i) => `
+                        <div class="flex-1 flex flex-col items-center gap-2 group">
+                            <div class="w-full bg-primary/20 rounded-t-lg relative overflow-hidden" style="height: ${(v/maxTrend)*100}%">
+                                <div class="absolute bottom-0 left-0 right-0 bg-primary-dark rounded-t-lg transition-all duration-500 chart-bar" style="height: 100%"></div>
+                            </div>
+                            <span class="text-xs text-gray-400">周${['一','二','三','四','五','六','日'][i]}</span>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+            
+            <!-- 订单热力分布（模拟） -->
+            <div class="bg-white p-6 rounded-2xl shadow-sm">
+                <h3 class="font-bold text-gray-800 mb-4">校园订单热力分布</h3>
+                <div class="bg-gray-50 rounded-xl p-6 h-64 flex items-center justify-center relative overflow-hidden">
+                    <div class="absolute inset-0 opacity-30">
+                        <div class="absolute top-1/4 left-1/4 w-24 h-24 bg-orange-300 rounded-full blur-xl"></div>
+                        <div class="absolute top-1/2 right-1/3 w-32 h-32 bg-red-300 rounded-full blur-xl"></div>
+                        <div class="absolute bottom-1/4 left-1/2 w-20 h-20 bg-yellow-300 rounded-full blur-xl"></div>
+                    </div>
+                    <div class="relative z-10 text-center text-gray-500 text-sm">
+                        <div class="text-2xl mb-2">🗺️</div>
+                        <div>东区宿舍、第二食堂为今日订单热点区域</div>
+                        <div class="mt-2 text-xs">建议向该区域调度运力</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `, 'dashboard');
+}
+
+// ---------- 管理端：用户管理 ----------
+function PageAdminUsers() {
+    const users = DataStore.getList('users').filter(u => u.role === 'user');
+    return renderAdminLayout(`
+        <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+            <div class="p-6 border-b border-gray-100 flex justify-between items-center">
+                <h3 class="font-bold text-gray-800">用户列表</h3>
+                <div class="flex gap-2">
+                    <input type="text" placeholder="搜索姓名/学号" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm outline-none">
+                    <button class="bg-primary-dark text-white px-4 py-1.5 rounded-lg text-sm">导出</button>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm text-left">
+                    <thead class="bg-gray-50 text-gray-500">
+                        <tr>
+                            <th class="px-6 py-3">用户ID</th>
+                            <th class="px-6 py-3">姓名</th>
+                            <th class="px-6 py-3">手机号</th>
+                            <th class="px-6 py-3">学号</th>
+                            <th class="px-6 py-3">注册时间</th>
+                            <th class="px-6 py-3">状态</th>
+                            <th class="px-6 py-3">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100">
+                        ${users.map(u => `
+                            <tr class="hover:bg-gray-50">
+                                <td class="px-6 py-4 text-gray-400">${u.id}</td>
+                                <td class="px-6 py-4 font-medium">${u.name}</td>
+                                <td class="px-6 py-4">${u.phone}</td>
+                                <td class="px-6 py-4">${u.studentId}</td>
+                                <td class="px-6 py-4 text-gray-500">${u.createdAt.slice(0,10)}</td>
+                                <td class="px-6 py-4">
+                                    <span class="px-2 py-1 rounded-full text-xs ${u.status==='normal'?'bg-green-100 text-green-600':'bg-red-100 text-red-600'}">${u.status==='normal'?'正常':'禁用'}</span>
+                                </td>
+                                <td class="px-6 py-4">
+                                    <button onclick="toggleUserStatus('${u.id}')" class="text-primary-dark hover:underline text-xs">${u.status==='normal'?'禁用':'启用'}</button>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `, 'users');
+}
+
+window.toggleUserStatus = function(id) {
+    const u = DataStore.getById('users', id);
+    DataStore.updateItem('users', id, { status: u.status === 'normal' ? 'banned' : 'normal' });
+    alert('状态已更新');
+    Router.navigate('admin/users');
+};
+
+// ---------- 管理端：配送员管理 ----------
+function PageAdminDeliverymen() {
+    const riders = DataStore.getList('users').filter(u => u.role === 'delivery');
+    return renderAdminLayout(`
+        <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+            <div class="p-6 border-b border-gray-100 flex justify-between items-center">
+                <h3 class="font-bold text-gray-800">配送员管理</h3>
+                <button class="bg-primary-dark text-white px-4 py-1.5 rounded-lg text-sm">新增配送员</button>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm text-left">
+                    <thead class="bg-gray-50 text-gray-500">
+                        <tr><th class="px-6 py-3">姓名</th><th class="px-6 py-3">学号</th><th class="px-6 py-3">评分</th><th class="px-6 py-3">累计单</th><th class="px-6 py-3">余额</th><th class="px-6 py-3">状态</th><th class="px-6 py-3">操作</th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100">
+                        ${riders.map(r => `
+                            <tr class="hover:bg-gray-50">
+                                <td class="px-6 py-4 font-medium">${r.name}</td>
+                                <td class="px-6 py-4">${r.studentId}</td>
+                                <td class="px-6 py-4 text-orange-500">⭐ ${r.rating || '4.8'}</td>
+                                <td class="px-6 py-4">${r.totalOrders || 0}</td>
+                                <td class="px-6 py-4">${Utils.formatMoney(r.balance)}</td>
+                                <td class="px-6 py-4"><span class="px-2 py-1 rounded-full text-xs bg-green-100 text-green-600">在职</span></td>
+                                <td class="px-6 py-4"><button class="text-primary-dark text-xs hover:underline">查看</button></td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `, 'deliverymen');
+}
+
+// ---------- 管理端：订单管理 ----------
+function PageAdminOrders() {
+    const orders = DataStore.getList('orders').sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
+    return renderAdminLayout(`
+        <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+            <div class="p-6 border-b border-gray-100">
+                <h3 class="font-bold text-gray-800">订单全链路管理</h3>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm text-left">
+                    <thead class="bg-gray-50 text-gray-500">
+                        <tr><th class="px-6 py-3">订单号</th><th class="px-6 py-3">类型</th><th class="px-6 py-3">用户</th><th class="px-6 py-3">骑手</th><th class="px-6 py-3">金额</th><th class="px-6 py-3">状态</th><th class="px-6 py-3">下单时间</th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100">
+                        ${orders.map(o => {
+                            const status = CONFIG.ORDER_STATUS[o.status.toUpperCase()];
+                            const user = DataStore.getById('users', o.userId);
+                            const rider = o.deliveryManId ? DataStore.getById('users', o.deliveryManId) : null;
+                            return `
+                            <tr class="hover:bg-gray-50">
+                                <td class="px-6 py-4 font-mono text-xs text-gray-400">${o.id}</td>
+                                <td class="px-6 py-4">${CONFIG.SERVICE_TYPES.find(t=>t.id===o.type)?.name}</td>
+                                <td class="px-6 py-4">${user?.name || '-'}</td>
+                                <td class="px-6 py-4">${rider?.name || '<span class="text-gray-400">未分配</span>'}</td>
+                                <td class="px-6 py-4 font-medium">${Utils.formatMoney(o.price)}</td>
+                                <td class="px-6 py-4"><span class="px-2 py-1 rounded-full text-xs ${status.color}">${status.label}</span></td>
+                                <td class="px-6 py-4 text-gray-500">${o.createdAt.slice(0,16)}</td>
+                            </tr>`;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `, 'orders');
+}
+
+// ---------- 管理端：服务配置 ----------
+function PageAdminConfig() {
+    const configs = DataStore.getAll().configs || {};
+    return renderAdminLayout(`
+        <div class="bg-white rounded-2xl shadow-sm p-6 max-w-2xl">
+            <h3 class="font-bold text-gray-800 mb-6">服务价格与规则配置</h3>
+            <div class="space-y-4">
+                <div class="flex justify-between items-center p-4 bg-gray-50 rounded-xl">
+                    <div><div class="font-medium text-sm">基础配送费</div><div class="text-xs text-gray-500">起步价（2公里内）</div></div>
+                    <div class="flex items-center gap-2"><span class="text-lg font-bold text-primary-dark">¥${configs.basePrice || 2}</span><button class="text-xs text-gray-400">编辑</button></div>
+                </div>
+                <div class="flex justify-between items-center p-4 bg-gray-50 rounded-xl">
+                    <div><div class="font-medium text-sm">距离加价</div><div class="text-xs text-gray-500">每超出1公里</div></div>
+                    <div class="flex items-center gap-2"><span class="text-lg font-bold text-primary-dark">¥1.5</span><button class="text-xs text-gray-400">编辑</button></div>
+                </div>
+                <div class="flex justify-between items-center p-4 bg-gray-50 rounded-xl">
+                    <div><div class="font-medium text-sm">加急配送费</div><div class="text-xs text-gray-500">优先调度附加费</div></div>
+                    <div class="flex items-center gap-2"><span class="text-lg font-bold text-secondary-dark">¥3.0</span><button class="text-xs text-gray-400">编辑</button></div>
+                </div>
+                <div class="flex justify-between items-center p-4 bg-gray-50 rounded-xl">
+                    <div><div class="font-medium text-sm">自动取消时间</div><div class="text-xs text-gray-500">未接单订单自动取消</div></div>
+                    <div class="flex items-center gap-2"><span class="text-lg font-bold text-gray-700">${configs.autoCancelTime || 15}分钟</span><button class="text-xs text-gray-400">编辑</button></div>
+                </div>
+            </div>
+        </div>
+    `, 'config');
+}
+
+// ---------- 管理端：系统设置 ----------
+function PageAdminSettings() {
+    return renderAdminLayout(`
+        <div class="bg-white rounded-2xl shadow-sm p-6 max-w-2xl space-y-6">
+            <h3 class="font-bold text-gray-800">系统参数设置</h3>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">配送超时阈值（分钟）</label>
+                <input type="number" value="30" class="w-full border border-gray-200 rounded-lg px-3 py-2 outline-none focus:border-primary-dark">
+                <p class="text-xs text-gray-400 mt-1">超过此时长系统自动标记为超时订单</p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">骑手最低评分要求</label>
+                <input type="number" value="4.0" step="0.1" class="w-full border border-gray-200 rounded-lg px-3 py-2 outline-none focus:border-primary-dark">
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">平台抽成比例（%）</label>
+                <input type="number" value="30" class="w-full border border-gray-200 rounded-lg px-3 py-2 outline-none focus:border-primary-dark">
+                <p class="text-xs text-gray-400 mt-1">骑手获得剩余比例作为收入</p>
+            </div>
+            <div class="pt-4 border-t border-gray-100">
+                <button onclick="alert('设置已保存')" class="bg-primary-dark text-white px-6 py-2 rounded-lg font-medium">保存设置</button>
+            </div>
+        </div>
+    `, 'settings');
+}
+
+// ==================== 第六部分：应用初始化 ====================
+function initApp() {
+    // 初始化数据存储
+    DataStore.init();
+    
+    // 恢复登录状态
+    const auth = DataStore.getCurrentUser();
+    if (auth) {
+        State.user = auth;
+        State.role = auth.role;
+    }
+    
+    // 监听路由变化
+    window.addEventListener('hashchange', () => {
+        const path = window.location.hash.replace('#', '') || 'login';
+        Router.render(path);
+    });
+    
+    // 首次加载
+    const initialPath = window.location.hash.replace('#', '') || 'login';
+    Router.render(initialPath);
+}
+
+// 启动应用
+initApp();
+
+</script>
+</body>
+</html>
